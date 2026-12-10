@@ -11,6 +11,8 @@
     "capture": "node tools/capture.mjs",
     "diagnose": "node tools/diagnose.mjs",
     "verify": "node tools/run-demo.mjs",
+    "verify:replies": "node tools/verify-replies.mjs",
+    "verify:all": "npm run verify && npm run verify:replies",
     "report": "node tools/metrics.mjs"
   },
   "dependencies": {

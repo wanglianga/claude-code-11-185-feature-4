@@ -71,3 +71,99 @@ export function hostPublish(makeupDate: string, note: string): Promise<{ issue: 
 export function hostPublishStatus(): Promise<{ running: boolean; lastIssue: string | null; log: string }> {
   return req('/api/host/publish-status');
 }
+
+// —— 相近意见答复办理 ——
+
+export interface HostStatementVersionMeta {
+  readonly version: number;
+  readonly note: string;
+  readonly approvedAt: string;
+  readonly approvedBy: string;
+  readonly dropped: readonly string[];
+  readonly bytes: number;
+}
+
+export interface HostReplyCase {
+  readonly id: string;
+  readonly serial: string;
+  readonly subject: string;
+  readonly residentId: string;
+  readonly agendaId: string;
+  readonly isPrivate: boolean;
+  readonly archived: boolean;
+  readonly opinion: { readonly ref: string; readonly submittedAt: string; readonly body: string };
+  readonly receipt: {
+    readonly signed: boolean;
+    readonly signedAt: string | null;
+    readonly frozenStatementVersion: number | null;
+    readonly frozenPersonalVersion: number | null;
+  };
+  readonly statement: {
+    readonly id: string | null;
+    readonly title: string;
+    readonly effectiveVersion: number | null;
+    readonly currentVersion: number | null;
+    readonly frozen: boolean;
+    readonly html: string;
+    readonly note: string;
+    readonly approvedAt: string;
+    readonly dropped: readonly string[];
+  };
+  readonly citations: readonly {
+    readonly id: string;
+    readonly quoteHtml: string;
+    readonly sourceType: 'public' | 'internal';
+    readonly sourceLabel: string;
+    readonly locator: string;
+  }[];
+  readonly personal: {
+    readonly effectiveVersion: number | null;
+    readonly currentVersion: number | null;
+    readonly frozen: boolean;
+    readonly html: string;
+  };
+  readonly internalBasis: readonly {
+    readonly ref: string;
+    readonly note: string;
+    readonly at: string;
+    readonly restricted?: boolean;
+  }[];
+  readonly privateFields: Record<string, string> | null;
+  readonly frozenSnapshot: { readonly html: string; readonly personalHtml: string; readonly at: string } | null;
+  readonly statementVersions: readonly HostStatementVersionMeta[];
+}
+
+/** 全部答复案件（工作人员视角，含内部依据与私密字段）。 */
+export function hostListReplyCases(): Promise<HostReplyCase[]> {
+  return req<HostReplyCase[]>('/api/host/reply-cases');
+}
+
+/** 批准共用说明新版本，返回新版本号与被剥离的未许可内容。 */
+export function hostApproveStatement(
+  statementId: string,
+  html: string,
+  note: string,
+): Promise<{ ok: boolean; version: number; html: string; dropped: readonly string[] }> {
+  return req(`/api/host/statements/${encodeURIComponent(statementId)}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({ html, note }),
+  });
+}
+
+/** 更改某案件个人结论。 */
+export function hostUpdatePersonal(
+  caseId: string,
+  html: string,
+): Promise<{ ok: boolean; version: number; dropped: readonly string[] }> {
+  return req(`/api/host/reply-cases/${encodeURIComponent(caseId)}/personal`, {
+    method: 'POST',
+    body: JSON.stringify({ html }),
+  });
+}
+
+/** 工作人员代查私密字段。 */
+export function hostGetPrivateFields(
+  caseId: string,
+): Promise<{ caseId: string; privateFields: Record<string, string> }> {
+  return req(`/api/host/reply-cases/${encodeURIComponent(caseId)}/private-fields`);
+}

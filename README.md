@@ -1,10 +1,18 @@
-# 听证主持端 · 双入口发布与 Source Map 离线定位
+# 听证主持端 · 双入口发布、Source Map 离线定位与个人回执
 
-听证主持端把同一个议项组件发布到 **官方站** 与 **合作社区自托管页**：两边发行号相同、
-脚本文件名相同，但同一公开异常落在不同生成位置。社区维护员拿到公开交付后，可以
-**离线** 把公开异常定位回公开组件原来的语句；内部审核逻辑、专用路径和行信息仍属私有。
+本工程在原有“双入口发布 + Source Map 离线定位”能力上，交付**相近意见答复的
+引用批注与个人回执**能力：
 
-技术栈：React + TypeScript + Vite + Node.js（Express），Chromium（Playwright）用于实际触发异常。
+- 负责人对三份相近意见（居民甲、乙、丙）共用一段**共用说明**，并保留各自的
+  **个人结论**与**内部依据**；丙的私人入口只向本人与获准工作人员开放。
+- 每份**个人回执**固定由三部分组成：共用说明（版本化、签收后冻结）、
+  个人结论（版本化、签收后冻结）、内部依据（仅工作人员可见），并附引用批注。
+- 答复内容支持普通表格、合法站内链接与**受控外部行为**（站外链接先弹站内确认，
+  默认不跳转）；script/iframe/onerror/javascript: 等未许可行为一律无法触发。
+- 两个同号意见（甲、乙共用文号）与一份历史答复（归档不可变）作为样本数据。
+
+技术栈：React + TypeScript + Vite + Node.js（Express），Chromium（Playwright）
+用于三会话端到端验证与实际异常触发。
 
 ## 快速开始
 
@@ -22,9 +30,15 @@ npm run server              # 启动三个入口
 | --- | --- | --- |
 | 官方站（公开） | http://127.0.0.1:8080 | 居民看议项、提意见、读获准答复 |
 | 社区自托管页（公开） | http://127.0.0.1:8081 | 同上，与官方站同一次发布 |
-| 主持端（内部站） | http://127.0.0.1:8082 | 主持人受理、答复、改发 |
+| 主持端（内部站） | http://127.0.0.1:8082 | 主持人受理、答复、改发、办理回执 |
+| 个人回执私人入口 | http://127.0.0.1:8080/?portal=1（社区入口 `:8081/?portal=1` 同样可用） | 居民本人登录后查看回执 |
 
-**测试账号**：主持人 `host` / `Hearing-2026!`（居民侧无需账号）。
+**测试账号**：
+
+- 主持人（获准工作人员）：`host` / `Hearing-2026!`
+- 居民甲（回执**已签收**）：`jia` / `Jia-2026!`
+- 居民乙（回执**待签收**）：`yi` / `Yi-2026!`
+- 居民丙（**私人案件**，含私密字段）：`bing` / `Bing-2026!`
 
 本地开发前端：`npm run dev`（Vite 开发服务器，默认官方站入口；
 `ENTRY=community npm run dev` 为社区入口）。
@@ -37,108 +51,137 @@ docker compose up --build
 
 镜像构建时会自动完成 `npm ci` 与首次发行构建，启动后三个端口同上。
 
+## 个人回执与引用批注（本题）
+
+### 数据与访问边界
+
+- **共用说明**（`sharedStatements`）：甲、乙、丙三份相近意见共用，主持端每次
+  编辑“批准”生成一个新版本；落库前经服务端白名单消毒，剥离记录随版本保留。
+- **个人结论**（`personalHistory`）：每个案件独立版本化；更改个人结论只影响
+  该案件本人，不波及其他回执。
+- **内部依据**（`internalBasis`）：只出现在主持端接口（host 令牌）；任何居民
+  视图（含丙本人）都不含该字段。
+- **丙的私密字段**（`privateFields`：真实姓名、电话、住址、证件后四位、健康
+  情况、上门安排）：仅丙本人与 host 可取；甲、乙请求丙的案件或私密字段一律
+  `404`（不暴露案件存在性），无令牌访问主持端接口返回 `401`。
+- **历史答复**：自带不可变快照，标记归档，不跟随任何共用说明版本，也不能再
+  批准新版本。
+
+### 生效范围与等待（签收冻结语义）
+
+| 变更 | 影响范围 | 等待 |
+| --- | --- | --- |
+| 批准共用说明新版本 | 全部**未签收**回执立即跟随；已签收回执冻结在签收版本 | 前端 400ms 轮询，实测 ≤ 0.35s（要求 1.5s 内） |
+| 更改个人结论 | 仅该案件本人；若本人已签收则回执仍显示冻结旧版 | 同上，实测 ≤ 0.35s |
+| 居民签收 | 立即把共用说明与个人结论都冻结在当前版本 | 立即生效 |
+
+样本初始状态：甲已签收（冻结共用说明 v1、个人结论 v1），乙、丙待签收。
+因此共用说明更新到 v2 后，甲仍查旧文，乙采用新批准内容；乙签收后再出 v3，
+乙冻结在 v2，而未签收的丙跟进到 v3。
+
+### 安全内容（白名单消毒，服务端 + 浏览器双重）
+
+- 保留：标题、段落、列表、引用批注（`blockquote/cite`）、**普通表格**、
+  站内链接（`/`、`#` 开头）。
+- 受控：站外 `http(s)` 链接保留地址但改写为 `data-external`，页面渲染为
+  “外部行为确认面板”，**未经确认不跳转、不加载外部内容**，确认后才新标签打开。
+- 剔除：`script/style/iframe/object/embed/form/noscript/template` 整体丢弃，
+  `on*` 事件、`style` 属性、`javascript:/data:/vbscript:` 协议与协议相对 URL
+  一律剥离；剥离清单在主持端批准响应与回执调试信息中可见。
+- “复制正文”使用与服务端同算法的纯文本转换（表格单元制表符、链接附地址），
+  验证会比对剪贴板与接口 `plainText` 完全一致。
+
 ## 本题的验证方式
 
 ```bash
-# 首次验证前需安装 Chromium（用于实际触发异常）：
+# 首次验证前需安装 Chromium：
 PLAYWRIGHT_DOWNLOAD_HOST=https://registry.npmmirror.com/-/binary/playwright npx playwright install chromium
 
-npm run verify
+npm run verify:all       # 先后运行原有 18 项与本题 41 项
+# 也可分别运行：
+npm run verify           # 原有双入口发布 / 离线定位端到端（18 项）
+npm run verify:replies   # 本题三会话个人回执端到端（41 项）
 ```
 
-`npm run verify` 端到端执行并逐项断言（共 18 项）：
+### `npm run verify:replies` 断言要点（实际执行 41/41 通过）
 
-1. **可重建**：同一发行构建两次，`assets/app.js` 字节级一致（两个入口分别校验）。
-2. **两个本地 Chromium 入口实际触发同一异常**：官方站与社区站各用一个 Chromium
-   实例打开同一议项（`agenda-parking-oldtown`，其听证日期 `2026-02-30` 不存在），
-   异常栈均经过多个可公开的共用组件
-   （`AgendaItemCard → DeadlineBadge → formatDeadlineBadge → describeHearingSchedule → parseHearingDate`）。
-3. **同一异常落在不同生成位置**：如 R2 中官方站 `56:4418`、社区站 `66:4418`。
-4. **实际办理申请和答复**：居民在两个入口提交意见；主持人在内部站登录、受理、
-   答复并获准公示；居民在社区入口读到获准答复；主持人尝试违规答复被内部审核
-   引擎拒绝并记录内部栈。
-5. **改发**：主持人在内部站点击“改发”，服务端把新获准补开听证日写入共用开放
-   数据源并重建两个入口，发行 R2（1.0.1）。
-6. **离线定位到同一获准语句**：把两边可取得的诊断资料组装到独立目录
-   `offline-env/`（不访问内部站），两条当前信号（不同生成位置）都定位到
-   `approved-sources/date/hearingDate.ts:94` 的同一条获准语句。
-7. **历史栈归属**：交错加入两条仅有原入口标识和生成位置的历史栈（R1 时期采集），
-   诊断工具在各次发行中按“栈列与映射段首对齐距离”试配，历史栈唯一完整命中 R1，
-   对到 R1 获准出处；对照实验显示同一位置错配到 R2 时无法解析。
-8. **内部完整栈**：内部维护员用私有完整 map 解析同一异常，公开 map 缺失的 6 帧
-   （react-dom 等）全部可解；私有资料含 `src/entries/*`、`src/private/review/*`
-   等专用路径与行信息；公开交付与离线环境经全文扫描不含任何内部痕迹。
-9. **指标记录**：两边资料量、共用内容量、公开调试材料累计、离线定位等待，
-   汇总于 `diagnostics/metrics-report.md`。
+用三个相互隔离的 Chromium 会话分别登录甲、乙、丙：
 
-验证结论（实际执行）：最近一次 `npm run verify` **18/18 项通过**；
-公开调试材料累计 53,731 B（52.5 KiB）≤ 120 KiB；共用开放源文件 72,854 B（71.1 KiB）≈ 72 KiB；
-4 条栈离线定位合计等待约 0.3 s（逐条约 28–86 ms）。
-（Docker 构建未在本隔离环境执行，请以 `docker compose up --build` 实际运行为准。）
+1. 甲、乙两份意见同号（听复字〔2026〕第 18 号），甲名下另有一份归档历史答复；
+   各人案件列表只含本人案件。
+2. 三个会话都执行“打开答复 → 切回本人回执列表 → 再次打开 → 复制”，并核对
+   网页（表格 3 行、站内链接可点、站外链接无直跳 href）、调试信息
+   （版本/冻结/能力/剥离记录）与复制正文（剪贴板与接口纯文本逐字一致，
+   含制表符与链接地址；丙的复制正文不含任何私密字段值）。
+3. 站外链接点击先弹确认面板且不跳转，确认后才创建新标签；注入的
+   `script/img onerror/iframe` 在 DOM 中不存在、脚本未执行、无意外弹窗。
+4. 丙本人可见全部私密字段；甲、乙取丙案件与私密字段均为 404；host 可代查；
+   无令牌访问主持端接口为 401；所有居民视图都不含 `internalBasis`。
+5. 主持端批准共用说明 v2 后，乙在 **233 ms**（≤1.5s）内看到新回执，甲跨过多个
+   轮询周期仍查冻结的 v1；个人结论更改在 **286 ms** 内只对乙本人生效。
+6. 乙签收后冻结 v2；随后批准 v3，乙看不到 `V3_MARKER`，未签收的丙跟进到 v3；
+   历史答复始终为归档快照、无签收按钮。
+
+### `npm run verify` 验证结论（实际执行 18/18 通过）
+
+公开调试材料累计 89,349 B（87.3 KiB）≤ 120 KiB；共用开放源文件
+97,486 B（95.2 KiB，受控区间 68–128 KiB，新增个人回执组件后上限放宽）；
+4 条栈离线定位合计等待约 0.51 s。可重建性、双入口同一异常不同生成位置、
+历史栈归属 R1、私有 map 完整解析、公开交付无内部痕迹等原有断言均保持通过。
+
+> Docker 构建未在本隔离环境执行，请以 `docker compose up --build` 实际运行为准。
 
 ### 手动离线核对（社区维护员视角）
 
 ```bash
 npm run verify                                   # 生成 offline-env/ 后
 node tools/diagnose.mjs --pkg offline-env        # 离线定位全部公开栈
-node tools/diagnose.mjs --pkg offline-env \
-  --stacks offline-env/stacks/historical-official.json   # 单条历史栈
 ```
 
 诊断工具只读取 `offline-env/` 内的公开交付（公开 map + 一套获准出处 + 公开栈），
 纯本地文件解析，不访问内部站。
 
-### 内部维护员查完整内部栈
-
-```bash
-node tools/diagnose.mjs \
-  --private-map private-maps/R2/official.app.js.map \
-  --stack diagnostics/stacks/R2-official.json
-```
-
-私有完整 map（`private-maps/`）含全部源码与行信息，绝不进入公开交付。
-
 ## 公开交付的隐私边界
 
 - 公开 map 由 `tools/make-public-map.mjs` 从完整 map 裁剪：只保留获准出处
-  （`shared/` 共用开放组件）的映射段，丢弃入口引导、内部源码、node_modules
-  等全部未获准映射；不含 `sourcesContent`，`names` 清空。
-- 获准出处（`approved-sources/`，约 72 KiB 共用开放源文件）每次发行只保留
-  **一套**，官方站与社区站共用，不随入口重复。
+  （`shared/` 共用开放组件，含 `shared/reply/` 回执组件）的映射段，丢弃入口引导、
+  内部源码、node_modules 等全部未获准映射；不含 `sourcesContent`，`names` 清空。
 - 内部审核逻辑在 `src/private/review/`（仅主持端内部站构建包含）；
   内部完整 map 在 `private-maps/`；两者都不进入公开交付。
-- 公开调试材料（两次发行 × 两个入口的公开 map + 公开栈）累计 ≤ 120 KiB，
-  以解包后的实际交付字节计算，重复文件分别计入。
+- 回执的私密字段与内部依据由服务端按令牌裁剪，公开静态交付中不含任何种子数据。
 
 ## 目录结构
 
 ```
-shared/            共用开放组件源码（获准公开，约 72 KiB）
-  date/            听证日期组件（公开异常抛出点）、公开日历、补开日表
-  agenda/          议项卡片、列表、截止日徽章、意见表单等共用组件
+shared/
+  agenda/          议项卡片、列表、意见表单等共用组件
   content/         参与指南、公开章程、术语表等获准公开文案
+  date/            听证日期组件（公开异常抛出点）、公开日历、补开日表
+  reply/           【本题】回执共用组件：安全渲染、引用批注、调试面板、复制
+  text/            公开格式校验
 src/
   main.official.tsx / main.community.tsx / main.host.tsx   三个入口
-  entries/         入口专用引导代码（社区引导更长 → 生成位置不同）
-  app/             居民端应用与诊断上报
-  host/            主持端应用（内部站）
+  resident/        【本题】居民私人入口（?portal=1）：登录、回执、400ms 轮询
+  host/            主持端应用与【本题】答复办理区（ReplyCaseSection）
   private/review/  内部审核逻辑（私有，不随公开交付提供）
-server/            Node.js 服务端：三个入口、API、JSON 存储、改发管线
+server/
+  index.mjs        三个入口、公开 API、居民/host 回执 API、JSON 存储、改发管线
+  store.mjs        议项/意见/居民账号/版本化共用说明/案件/回执/私密字段
+  sanitize.mjs     【本题】服务端白名单消毒与 HTML→纯文本
+  views.mjs        【本题】按身份裁剪的居民视图 / 工作人员视图
 tools/
-  build-release.mjs    发布构建管线（三入口构建 + 公开交付组装 + 隐私自检）
-  make-public-map.mjs  公开 map 裁剪（仅获准出处）
-  capture.mjs          Chromium 双入口触发异常 + 实际办理流程
-  assemble-offline.mjs 组装离线环境
-  diagnose.mjs         离线定位（公开模式 / 私有模式）
-  metrics.mjs          指标汇总
-  run-demo.mjs         npm run verify 端到端编排
+  verify-replies.mjs   【本题】三会话个人回执端到端验证（38 项）
+  run-demo.mjs         原有端到端编排（18 项）
+  build-release.mjs / make-public-map.mjs / capture.mjs / diagnose.mjs / metrics.mjs
 releases/<R?>/     各次发行的公开交付（generated）
 private-maps/      内部完整 map（generated，私有）
 offline-env/       离线核对环境（generated）
+data/db.json       演示用 JSON 存储（generated，首次启动自动播种）
 ```
 
 ## 说明
 
-- 数据存储为 `data/db.json`（演示用 JSON 文件，首次启动自动播种三个议项，
-  其中 `agenda-parking-oldtown` 的听证日期为非法日期，用于触发公开异常）。
+- 数据存储为 `data/db.json`（演示用 JSON 文件，首次启动自动播种三个议项、
+  三份在办回执与一份历史答复，其中 `agenda-parking-oldtown` 的听证日期为非法
+  日期，用于触发公开异常）。
 - 本演示的账号与数据仅用于隔离开发和测试，不作为生产配置。

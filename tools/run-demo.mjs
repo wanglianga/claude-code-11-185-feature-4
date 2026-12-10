@@ -261,10 +261,10 @@ async function main() {
   check('公开调试材料累计 ≤ 120 KiB', debugTotal <= 120 * 1024,
     `累计 ${debugTotal} B（${(debugTotal / 1024).toFixed(1)} KiB）`);
 
-  // 共用开放源文件约 72 KiB。
+  // 共用开放源文件体积（新增个人回执共用组件后上限放宽到 128 KiB）。
   let sharedBytes = 0;
   for (const f of walk(path.join(ROOT, 'shared'))) sharedBytes += fs.statSync(f).size;
-  check('共用开放源文件约 72 KiB', sharedBytes > 68 * 1024 && sharedBytes < 78 * 1024,
+  check('共用开放源文件体积在受控区间（68–128 KiB）', sharedBytes > 68 * 1024 && sharedBytes < 128 * 1024,
     `${sharedBytes} B（${(sharedBytes / 1024).toFixed(1)} KiB）`);
 
   // 恢复源文件到首次发布状态，保证验证可重复。

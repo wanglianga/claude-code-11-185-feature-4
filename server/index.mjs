@@ -17,6 +17,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Store } from './store.mjs';
 import { currentRelease, runPublish } from './publish.mjs';
+import { sanitizeHtml } from './sanitize.mjs';
+import { hostCaseView, residentCaseSummary, residentCaseView } from './views.mjs';
 
 const PORTS = {
   official: Number(process.env.PORT_OFFICIAL ?? 8080),
@@ -101,6 +103,75 @@ function apiRouter() {
     res.json({ token: store.issueToken() });
   });
 
+  // —— 居民私人入口：登录、本人案件与个人回执 ——
+
+  router.post('/resident/login', (req, res) => {
+    const { username = '', password = '' } = req.body ?? {};
+    const resident = store.checkResident(String(username).trim(), String(password));
+    if (!resident) {
+      return res.status(401).json({ error: '账号或密码不正确' });
+    }
+    const token = store.issueResidentToken(resident.id);
+    res.json({
+      token,
+      resident: { id: resident.id, username: resident.username, displayName: resident.displayName },
+    });
+  });
+
+  /** 居民令牌中间件：把 req.resident 挂到请求上。 */
+  function requireResident(req, res, next) {
+    const auth = req.headers.authorization ?? '';
+    const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+    const resident = store.residentFromToken(token);
+    if (!resident) {
+      return res.status(401).json({ error: '请先登录私人入口' });
+    }
+    req.resident = resident;
+    next();
+  }
+
+  /** 取案件并做归属/私密校验：非本人一律 404（不暴露案件存在性）。 */
+  function ownCaseOr404(req, res) {
+    const item = store.getCase(req.params.id);
+    if (!item || item.residentId !== req.resident.id) {
+      res.status(404).json({ error: '回执不存在' });
+      return null;
+    }
+    return item;
+  }
+
+  router.get('/resident/me', requireResident, (req, res) => {
+    res.json({
+      id: req.resident.id,
+      username: req.resident.username,
+      displayName: req.resident.displayName,
+      cases: store.listCasesForResident(req.resident.id).map(residentCaseSummary),
+    });
+  });
+
+  router.get('/resident/cases/:id', requireResident, (req, res) => {
+    const item = ownCaseOr404(req, res);
+    if (!item) return;
+    res.json(residentCaseView(store, item));
+  });
+
+  router.post('/resident/cases/:id/sign', requireResident, (req, res) => {
+    const item = ownCaseOr404(req, res);
+    if (!item) return;
+    const receipt = store.signReceipt(item.id, req.resident.id);
+    res.json({ ok: true, receipt });
+  });
+
+  /** 丙的私密字段独立成端：仅本人可取，跨人访问 404。 */
+  router.get('/resident/cases/:id/private-fields', requireResident, (req, res) => {
+    const item = ownCaseOr404(req, res);
+    if (!item) return;
+    if (!item.isPrivate || !item.privateFields) {
+      return res.status(404).json({ error: '该回执不含私密字段' });
+    }
+    res.json({ caseId: item.id, privateFields: item.privateFields });
+  });
+
   // 主持端接口需要令牌。
   router.use('/host', (req, res, next) => {
     const auth = req.headers.authorization ?? '';
@@ -163,6 +234,56 @@ function apiRouter() {
 
   router.get('/host/publish-status', (req, res) => {
     res.json(publishState);
+  });
+
+  // —— 相近意见答复：案件全貌、共用说明版本、个人结论、私密字段 ——
+
+  router.get('/host/reply-cases', (req, res) => {
+    res.json(store.listAllCases().map((item) => hostCaseView(store, item)));
+  });
+
+  router.get('/host/reply-cases/:id', (req, res) => {
+    const item = store.getCase(req.params.id);
+    if (!item) return res.status(404).json({ error: '案件不存在' });
+    res.json(hostCaseView(store, item));
+  });
+
+  /** 批准共用说明新版本（先经白名单消毒，未许可内容被剥离并回传处置记录）。 */
+  router.post('/host/statements/:id/approve', (req, res) => {
+    const stmt = store.getStatement(req.params.id);
+    if (!stmt) return res.status(404).json({ error: '共用说明不存在' });
+    const raw = String(req.body?.html ?? '');
+    if (raw.trim().length < 10) {
+      return res.status(400).json({ error: '共用说明内容太短' });
+    }
+    const { html, dropped } = sanitizeHtml(raw);
+    const note = String(req.body?.note ?? '').trim();
+    const result = store.approveStatementVersion(stmt.id, html, note, 'host', dropped);
+    res.status(201).json({ ok: true, ...result, html, dropped });
+  });
+
+  /** 更改某案件的个人结论（版本化；已签收回执不受影响）。 */
+  router.post('/host/reply-cases/:id/personal', (req, res) => {
+    const item = store.getCase(req.params.id);
+    if (!item) return res.status(404).json({ error: '案件不存在' });
+    if (item.archived) return res.status(409).json({ error: '历史答复已归档，内容冻结' });
+    const raw = String(req.body?.html ?? '');
+    if (raw.trim().length < 2) {
+      return res.status(400).json({ error: '个人结论太短' });
+    }
+    const { html, dropped } = sanitizeHtml(raw);
+    const record = store.appendPersonalVersion(item.id, html, 'host', dropped);
+    res.status(201).json({ ok: true, ...record, dropped });
+  });
+
+  /** 获准工作人员代查私密字段（host 令牌即“获准工作人员”凭证）。 */
+  router.get('/host/reply-cases/:id/private-fields', (req, res) => {
+    const item = store.getCase(req.params.id);
+    if (!item) return res.status(404).json({ error: '案件不存在' });
+    if (!item.isPrivate || !item.privateFields) {
+      return res.status(404).json({ error: '该案件不含私密字段' });
+    }
+    res.json({ caseId: item.id, privateFields: item.privateFields });
   });
 
   // 诊断：客户端异常上报（公开入口与主持端都会上报）。

@@ -19,6 +19,7 @@ import {
 import { reviewReplyBody } from '../private/review/reviewEngine';
 import { ErrorBoundary } from '../app/ErrorBoundary';
 import { reportClientError } from '../app/diagnostics';
+import { ReplyCaseSection } from './ReplyCaseSection';
 
 /** 主持端应用。 */
 export function HostApp(): React.JSX.Element {
@@ -194,6 +195,7 @@ export function HostApp(): React.JSX.Element {
             {publishing ? '改发中…' : '改发'}
           </button>
         </section>
+        <ReplyCaseSection />
       </ErrorBoundary>
     </div>
   );
